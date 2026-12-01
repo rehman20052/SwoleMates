@@ -70,12 +70,16 @@ export function bmrCalories(sex: "Male" | "Female", weightLb: number, heightIn: 
   return sex === "Male" ? base + 5 : base - 161;
 }
 
+export function plannedCardio(profile: NutritionProfile) {
+  const sessions = profile.cardioLength ? (profile.cardioSessions >= 5 ? 6 : profile.cardioSessions) : 0;
+  const perSession = profile.cardioLength ? CARDIO_MINUTES[profile.cardioLength] / 60 * 7 * profile.weightLb * 0.45359237 : 0;
+  return { sessions, perSession, weeklyCalories: sessions * perSession };
+}
+
 function exerciseCalories(profile: NutritionProfile, kg: number) {
   const strengthSession = 5 * kg * (50 / 60);
   const strength = (profile.strengthDays * strengthSession) / 7;
-  const minutes = profile.cardioSessions > 0 && profile.cardioLength ? CARDIO_MINUTES[profile.cardioLength] : 0;
-  const sessions = profile.cardioSessions >= 5 ? 6 : profile.cardioSessions;
-  const cardio = (sessions * (minutes / 60) * 7 * kg) / 7;
+  const cardio = plannedCardio(profile).weeklyCalories / 7;
   return strength + cardio;
 }
 
@@ -124,9 +128,9 @@ function macrosFor(calories: number, profile: NutritionProfile) {
   };
 }
 
-export function calculateMacroPlan(profile: NutritionProfile): MacroPlan {
+export function calculateMacroPlan(profile: NutritionProfile, activityDailyAdjustment = 0): MacroPlan {
   const bmr = bmrCalories(profile.sex, profile.weightLb, profile.heightIn, profile.age);
-  const maintenance = maintenanceCalories(profile);
+  const maintenance = maintenanceCalories(profile) + activityDailyAdjustment;
   const floor = Math.max(profile.sex === "Male" ? 1600 : 1400, Math.round(bmr));
   const raw = maintenance + plannedWeeklyChange(profile) * 500 + profile.calorieAdjustment;
   const target = Math.max(floor, roundTo(raw, 10));

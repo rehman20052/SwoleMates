@@ -13,7 +13,8 @@ import { icons } from "@/assets";
 import { MAX_MEDIA_BYTES } from "@/lib/media-limits";
 import { useOnlineUsers } from "@/lib/presence";
 import { prepareVideo } from "@/lib/prepare-video";
-import { blockPerson, reportPerson, reportReasons } from "@/lib/safety";
+import { blockedUserIds, blockPerson, reportPerson, reportReasons } from "@/lib/safety";
+import { SafetyCheckError } from "@/lib/safety-state";
 import {
   addComment,
   authorAccess,
@@ -234,11 +235,11 @@ function useSocialBoard(loadPage: (before?: string) => Promise<FeedPage>, channe
         setFeed(page);
       })
       .catch((err) => {
-        if (alive) setLoadError(errorMessage(err, "Could not load your feed."));
+        if (alive && !(feedRef.current && err instanceof SafetyCheckError && ["timeout", "connection"].includes(err.reason))) setLoadError(errorMessage(err, "Could not load your feed."));
       });
     const stop = subscribeFeed(() => {
       return reload().catch((err) => {
-        if (alive) setLoadError(errorMessage(err, "Could not load your feed."));
+        if (alive && !(feedRef.current && err instanceof SafetyCheckError && ["timeout", "connection"].includes(err.reason))) setLoadError(errorMessage(err, "Could not load your feed."));
       });
     }, channelName);
     return () => {
@@ -360,6 +361,7 @@ function useSocialBoard(loadPage: (before?: string) => Promise<FeedPage>, channe
   async function refresh() {
     setRefreshing(true);
     try {
+      await blockedUserIds(true);
       await reload();
     } catch (err) {
       setLoadError(errorMessage(err, "Could not load your feed."));

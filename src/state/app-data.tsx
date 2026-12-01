@@ -1,6 +1,7 @@
 import { withDeadline } from "@/lib/network-deadline";
 import { createContext, PropsWithChildren, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityDetails } from "@/lib/activity-log";
+import { fuelActivityPlan } from "@/lib/fuel-activity";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState, Platform } from "react-native";
 import { foregroundRefresh } from '@/lib/foreground-refresh';
@@ -149,6 +150,7 @@ type AppData = {
 };
 
 type AppDataContextValue = AppData & {
+  fuelPlanForDate: (date: string) => ReturnType<typeof fuelActivityPlan>;
   saveFeedback: Partial<Record<SaveArea, SaveFeedback>>;
   retrySave: (area: SaveArea) => Promise<boolean>;
   resolveSave: (area: SaveArea, choice: "server" | "reapply") => Promise<void>;
@@ -613,6 +615,8 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       }, setWorkoutStorageError);
     };
 
+    const fuelPlanForDate = (date: string) => fuelActivityPlan({ goals: data.nutrition ?? defaultNutrition,
+      profile: data.nutritionProfile, goalSource: data.nutritionGoalSource }, data.logs, date, today);
     return {
       async resolveSave(area, choice) {
         const stores = accountStores.current;
@@ -654,7 +658,8 @@ export function AppDataProvider({ children }: PropsWithChildren) {
       liftStorageError,
       accountSyncError: syncError,
       retryAccountSync: () => setRetrySync((current) => current + 1),
-      nutrition: data.nutrition ? { ...data.nutrition, ...sumFoodEntries(data.foodEntries, today) } : null,
+      fuelPlanForDate,
+      nutrition: data.nutrition ? { ...data.nutrition, ...fuelPlanForDate(today).goals, ...sumFoodEntries(data.foodEntries, today) } : null,
       nutritionPlanReady: dashboardHydrated,
       nutritionPlanError,
       foodJournalReady: dashboardHydrated,

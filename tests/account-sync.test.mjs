@@ -91,6 +91,31 @@ test('structured workout sets, reps and weights reopen on a second device and ke
 function device(server, userId = 'alice', namespace = 'recipes', local = storage()) {
   return { local, store: createAccountList({ userId, namespace, local, remote: server.remote(userId), identify: (item) => item.id, validate: valid }) };
 }
+test('cardio Fuel projection converges after two-device edits, offline retry, deletion and account isolation', async () => {
+  const { fuelActivityPlan } = loadTs('src/lib/fuel-activity.ts');
+  const { goalsFromProfile } = loadTs('src/lib/nutrition-plan-storage.ts');
+  const profile = { sex: 'Male', age: 28, weightLb: 180, heightIn: 70, goal: 'maintain', steps: '4to7', strengthDays: 3,
+    cardioSessions: 2, cardioLength: '20to30', bodyFat: null, targetWeightLb: null, targetWeeks: null,
+    weighIns: [], plannedWeeklyLb: 0, calorieAdjustment: 0, calibratedThrough: null };
+  const plan = { goals: goalsFromProfile(profile), profile, goalSource: 'estimated' };
+  const server = backend(), phone = device(server, 'alice', 'workout_logs'), web = device(server, 'alice', 'workout_logs');
+  const project = rows => copy(fuelActivityPlan(plan, rows, '2026-11-21', '2026-11-21'));
+  await phone.store.load([]); await web.store.load([]);
+  const cardio = { id: 'cardio', date: '2026-11-21', title: 'Ride', verified: false, durationMinutes: 30,
+    activity: { type: 'Cycling', calories: 200, caloriesSource: 'manual' } };
+  const added = project(await phone.store.change(rows => [...rows, cardio]));
+  assert.deepEqual(project(await web.store.refresh()), added);
+  server.state.failSave = true;
+  const offline = project(await web.store.change(rows => rows.map(row => ({ ...row, activity: { ...row.activity, calories: 500 } }))));
+  assert.equal(web.store.status().phase, 'pending');
+  server.state.failSave = false; await web.store.retry();
+  assert.deepEqual(project(await phone.store.refresh()), offline);
+  await phone.store.change(() => []);
+  assert.equal(project(await web.store.refresh()).dailyAdjustment, 0);
+  const bob = device(server, 'bob', 'workout_logs');
+  assert.equal(project(await bob.store.load([])).sessions, 0);
+  assert.deepEqual(plan.goals, goalsFromProfile(profile), 'adjusted targets were never persisted into the base plan');
+});
 function fuelDevice(server, namespace = 'food', local = storage()) {
   return createAccountList({ userId: 'alice', namespace, local, remote: server.remote('alice'),
     identify: item => item.id, validate: valid, localFirst: true, reconcileConflicts: true });
@@ -322,4 +347,59 @@ test('hide, show, and hide again intentionally restore only the hidden-chat flag
   assert.equal((await tablet.store.refresh()).find(row => row.id === draft.id).value.content, '');
   assert.equal((await device(server, 'alice', 'workout_logs').store.load([])).length, 0);
   assert.equal((await device(server, 'bob', 'settings').store.load([])).length, 0);
+});
+// Pauses the next save until the returned release() is called, so another device can save first.
+function pauseNextSave(server) {
+  let release; const gate = new Promise((resolve) => { release = resolve; });
+  let paused; const entered = new Promise((resolve) => { paused = resolve; });
+  let once = true;
+  server.state.pauseSave = async () => { if (once) { once = false; paused(); await gate; } };
+  return { entered, release: () => release() };
+}
+test('a rejected save stays a conflict even when the device cannot store it, so it is never re-sent', async () => {
+  const server = backend(); const a = device(server); const b = device(server);
+  await a.store.load([{ id: 'r', name: 'Original' }]); await b.store.load([]);
+  const pause = pauseNextSave(server);
+  const pending = a.store.change((rows) => rows.map((row) => ({ ...row, name: 'Older edit' })));
+  await pause.entered;
+  await b.store.change((rows) => rows.map((row) => ({ ...row, name: 'Newer edit' })));
+  a.local.failWrite = true; // the device can't store the failure
+  pause.release(); await pending.catch(() => undefined);
+  assert.equal(a.store.status().phase, 'conflict');
+  a.local.failWrite = false;
+  const saves = server.state.saves;
+  for (let i = 0; i < 5; i++) {
+    await a.store.refresh().catch(() => undefined);
+    await a.store.change((rows) => rows).catch(() => undefined);
+  }
+  assert.equal(server.state.saves, saves, 'a conflicted save must not be sent again');
+});
+for (const localFirst of [false, true]) test(`settings conflicts settle without looping (${localFirst ? 'local first' : 'remote first'})`, async () => {
+  const server = backend();
+  const newest = (local, remote) => !remote || (local.payload?.value?.updatedAt ?? 0) >= (remote.payload?.value?.updatedAt ?? 0) ? 'local' : 'server';
+  const make = () => { const local = storage(); return { local, store: createAccountList({ userId: 'alice', namespace: 'settings', local, remote: server.remote('alice'), identify: (item) => item.id, validate: valid, resolveConflict: newest, localFirst }) }; };
+  const a = make(); const b = make();
+  await a.store.load([{ id: 'draft', value: { content: 'v1', updatedAt: 1 } }]); await b.store.load([]);
+  // An older laptop edit loses to a newer phone edit that saved first.
+  let pause = pauseNextSave(server);
+  let pending = a.store.change(() => [{ id: 'draft', value: { content: 'laptop', updatedAt: 20 } }]);
+  await pause.entered;
+  await b.store.change(() => [{ id: 'draft', value: { content: 'phone', updatedAt: 30 } }]);
+  await b.store.refresh();
+  pause.release(); await pending; await a.store.refresh();
+  assert.equal(a.store.status().phase, 'saved');
+  assert.equal((await a.store.refresh())[0].value.content, 'phone');
+  // A newer laptop edit is re-sent once on top of the phone's copy and wins.
+  pause = pauseNextSave(server);
+  pending = a.store.change(() => [{ id: 'draft', value: { content: 'laptop newest', updatedAt: 50 } }]);
+  await pause.entered;
+  await b.store.change(() => [{ id: 'draft', value: { content: 'phone 2', updatedAt: 40 } }]);
+  await b.store.refresh();
+  pause.release(); await pending; await a.store.refresh();
+  assert.equal(a.store.status().phase, 'saved');
+  assert.equal((await b.store.refresh())[0].value.content, 'laptop newest');
+  server.state.pauseSave = null;
+  const saves = server.state.saves;
+  for (let i = 0; i < 5; i++) await a.store.refresh();
+  assert.equal(server.state.saves, saves);
 });

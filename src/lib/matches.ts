@@ -450,7 +450,7 @@ async function currentUserId() {
 export async function sendMatchRequest(toUserId: string) {
   const me = await currentUserId();
   if (me === toUserId) throw new Error("You can't send a request to yourself.");
-  if ((await blockedUserIds()).has(toUserId)) throw new Error("Unblock this person in Home settings before matching again.");
+  if ((await blockedUserIds(true)).has(toUserId)) throw new Error("Unblock this person in Home settings before matching again.");
 
   const { error } = await supabase.rpc("send_match_request", { target_user: toUserId });
   if (error) throw setupError(error);
@@ -458,7 +458,7 @@ export async function sendMatchRequest(toUserId: string) {
 }
 
 export async function respondToMatch(requestId: string, accept: boolean) {
-  if (accept) await blockedUserIds();
+  if (accept) await blockedUserIds(true);
   await transitionMatch(requestId, accept ? "accept" : "decline");
 }
 async function transitionMatch(requestId: string, action: string) {
@@ -504,7 +504,7 @@ export async function listMessages(matchId: string, me: string): Promise<MatchMe
 }
 
 export async function toggleMessageHeart(messageId: string, hearted: boolean) {
-  await blockedUserIds();
+  await blockedUserIds(true);
   const me = await currentUserId();
   const query = hearted
     ? supabase.from("message_reactions").delete().eq("message_id", messageId).eq("user_id", me)
@@ -514,7 +514,7 @@ export async function toggleMessageHeart(messageId: string, hearted: boolean) {
 }
 
 export async function sendMatchMessage(matchId: string, body: string) {
-  await blockedUserIds();
+  await blockedUserIds(true);
   const me = await currentUserId();
   const text = body.trim();
   if (!text) return;
@@ -528,7 +528,7 @@ export async function sendMatchMessage(matchId: string, body: string) {
 }
 
 export async function editMatchMessage(messageId: string, body: string) {
-  await blockedUserIds();
+  await blockedUserIds(true);
   const text = body.trim();
   if (!text) throw new Error("Message can't be empty.");
   const { data, error } = await supabase

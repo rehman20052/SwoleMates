@@ -1,12 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "./supabase";
-import { createAccountList, type AccountRemote, type AccountRecord } from "./account-sync-core";
+import { createAccountList, type AccountRemote, type AccountRecord, type RecordChange } from "./account-sync-core";
 import { withDeadline } from "./network-deadline";
 
 export function accountSyncError(error: unknown) {
   const value = error as { code?: string; message?: string };
   if (["42P01", "PGRST202", "PGRST205"].includes(value?.code ?? "")) return "Account sync needs the Supabase migration in supabase/account-sync.sql. Existing local data is preserved.";
-  if (value?.code === "PT409" || value?.code === "40001") return "This record changed on another device. Refresh and try again.";
+  if (value?.code === "40001" || value?.code === "PT409") return "This record changed on another device. Refresh and try again.";
   return value?.message || "Could not sync with your account. Check your connection and try again.";
 }
 export function accountRemote(userId: string): AccountRemote {
@@ -146,6 +146,18 @@ export function tableRemote(userId: string, group: string): AccountRemote {
     },
   };
 }
+// Drafts, routines and other settings carry an updatedAt time. When two devices saved the same
+// one, the copy edited last wins, the same rule saveWorkspaceSetting uses locally.
+function settingTime(payload: unknown) {
+  const value = (payload as { value?: { updatedAt?: unknown } } | null)?.value;
+  return typeof value === "object" && value && typeof value.updatedAt === "number" ? value.updatedAt : null;
+}
+function newestSetting(local: RecordChange, server: AccountRecord | undefined): "local" | "server" {
+  if (!server) return "local";
+  const mine = settingTime(local.payload), theirs = settingTime(server.payload);
+  if (mine == null || theirs == null) return "local";
+  return mine >= theirs ? "local" : "server";
+}
 export function accountList<T>(userId: string, namespace: string, identify: (item: T) => string, validate: (value: unknown) => value is T, onChange?: () => void,
   mergeConflict?: Parameters<typeof createAccountList<T>>[0]["mergeConflict"]) {
   const reconcileConflicts = ["food", "recipes", "nutrition_plan"].includes(namespace);
@@ -153,7 +165,8 @@ export function accountList<T>(userId: string, namespace: string, identify: (ite
   const group = tableGroups[namespace];
   const remote = group ? tableRemote(userId, group) : accountRemote(userId);
   return createAccountList({ userId, namespace, identify, validate, local: AsyncStorage, remote,
-    allowRestore: namespace === "hidden_chats", localFirst: true, reconcileConflicts, mergeConflict, onChange });
+    allowRestore: namespace === "hidden_chats", localFirst: true, reconcileConflicts, mergeConflict, onChange,
+    resolveConflict: namespace === "settings" ? newestSetting : undefined });
 }
 // Legacy nutrition/calendar keys were not account-scoped. Only their first owner
 // may import them; signing into a second account never inherits the first one's data.

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui";
 import { getPartner, gyms, WorkoutFocus, workoutFocuses } from "@/data/partners";
 import { listConnections } from "@/lib/matches";
+import { blockedUserIds } from "@/lib/safety";
 import { isAccountId } from "@/lib/discover";
 import { loadProfile } from '@/lib/profile';
 import { listPartnerRoutines, localRoutines, type PartnerRoutine } from '@/lib/partner-routines';
@@ -87,7 +88,7 @@ function MatchSchedule({ partnerId }: { partnerId: string }) {
     setMatchLoading(true);
     setMatchLoadError(null);
     setMatchId(null);
-    void listConnections().then(async (connections) => {
+    void blockedUserIds(true).then(() => listConnections()).then(async (connections) => {
       if (!active) return;
       const person = connections.find((item) => item.userId === partnerId && item.status === "accepted");
       if (!person) return;

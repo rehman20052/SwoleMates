@@ -4,7 +4,7 @@ import { NutritionSnapshot } from './diet-recap';
 import { WorkoutAnalytics } from './workout-analytics';
 import { WorkoutLogButton, WorkoutLogHeader, WorkoutSetEditor, WorkoutRecordedSets, WorkoutLogIcon, useWorkoutLogPalette } from './workout-log-editor';
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions, type ScrollView } from "react-native";
 import { Image } from "expo-image";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppText, Icon, Input, ScrollBody } from "./ui";
@@ -46,19 +46,20 @@ function Action({ label, accessibilityLabel, style, onPress, primary, disabled }
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label.replace(/^[+✓]\s*/, "")} disabled={disabled} onPress={onPress} style={[s.action, { backgroundColor: primary ? TRAIN_LIME : palette.surface, borderColor: primary ? TRAIN_LIME : palette.border, opacity: disabled ? 0.45 : 1 }, style]}><T display={false} size={trainTokens.type.button} weight="semibold" color={primary ? "#0b1000" : palette.text}>{label}</T></Pressable>;
 }
 function Sheet({ children, title, onClose, busy, compact = false, onDiscard }: { children: ReactNode; title: string; onClose: () => void; busy?: boolean; compact?: boolean; onDiscard?: () => void }) {
+  const scroll = useRef<ScrollView>(null);
   const palette = useTrainPalette();
   const theme = useAppTheme();
   const logPalette = useWorkoutLogPalette();
   const header = <View style={s.row}>
     <AppText display={compact ? false : undefined} size={compact ? 17 : 24} weight="semibold" color={compact ? logPalette.text : palette.text} style={{ flex: 1 }}>{compact && /^(Log|Resume) workout$/.test(title) ? 'Workout log' : title}</AppText>
-    {onDiscard ? <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel="Discard workout draft" onPress={onDiscard} style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}><AppText display={false} size={13} weight="medium" color={logPalette.danger}>Discard</AppText></Pressable> : null}
+    {onDiscard ? <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel="Discard workout draft" onPress={() => { onDiscard(); requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: true })); }} style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}><AppText display={false} size={13} weight="medium" color={logPalette.danger}>Discard</AppText></Pressable> : null}
     <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={`Close ${title.toLowerCase()}`} onPress={onClose} style={s.iconButton}>{compact ? <WorkoutLogIcon name="close" color={logPalette.muted} size={19} /> : <T size={28} muted>×</T>}</Pressable>
   </View>;
   return <Modal transparent visible animationType="fade" onRequestClose={() => { if (!busy) onClose(); }}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[s.overlay, { backgroundColor: theme.colors.modalOverlay }]}>
       <View accessibilityViewIsModal style={[s.sheet, { backgroundColor: palette.background, borderColor: palette.border }, compact && { maxWidth: 460, height: '92%', borderRadius: 20, overflow: 'hidden', backgroundColor: logPalette.background, borderColor: logPalette.border }]}>
         {compact ? <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6, borderBottomWidth: 1, borderColor: logPalette.border }}>{header}</View> : null}
-        <ScrollBody contentContainerStyle={{ padding: compact ? 16 : 20, gap: compact ? 20 : 24 }}>{compact ? null : header}{children}</ScrollBody>
+        <ScrollBody ref={scroll} contentContainerStyle={{ padding: compact ? 16 : 20, gap: compact ? 20 : 24 }}>{compact ? null : header}{children}</ScrollBody>
       </View>
     </KeyboardAvoidingView>
   </Modal>;
@@ -147,10 +148,11 @@ export function TrainPrototype({ onCalendar, onEditLog, onGoal, onEditFoods, che
   function moveWeek(n: number) { const next = plus(week, n * 7); setWeek(next); setSelected(iso(plus(dateOf(selected), n * 7))); }
   function resumeActiveWorkout(workout = resumeWorkout) { if (!workout) return; setSelected(workout.date); setWeek(monday(workout.date)); setInitialTemplate(undefined); setLogging(true); }
   function startTemplate(template: Template, date = selected) { if (date > today || resumeWorkouts.some(workout => workout.date === date)) return; setSelected(date); setWeek(monday(date)); setInitialTemplate(template); setLogging(true); }
+  function chooseWorkout(template?: Template) { setInitialTemplate(template); setChoosingLog(true); }
   return <ScrollBody ref={visibility.setViewport} onScroll={visibility.check} onLayout={visibility.check} scrollEventThrottle={32} contentContainerStyle={{ padding: wide ? 24 : 16, paddingBottom: 40, gap: 28, width: "100%", maxWidth: 960, alignSelf: "center" }}>
     <View style={[s.row, { flexWrap: "wrap", gap: 20, paddingTop: 8, paddingBottom: 6 }]}>
       <View style={{ flex: 1, minWidth: 230, gap: 12 }}><T size={wide ? 44 : 34} weight="bold">Training<T size={wide ? 44 : 34} color={TRAIN_LIME}>.</T></T><T size={15} muted>Show up. Put in the work. Get stronger.</T></View>
-      <View style={[s.row, { flexWrap: "wrap", gap: 10 }]}><Action label="Create workout plan" onPress={() => setPlanning(true)} /><Action label={resumeWorkout ? "↻  Resume workout" : "+  Log workout"} primary disabled={!foodJournalReady || !resumeWorkout && selected > today} onPress={() => { if (resumeWorkout) resumeActiveWorkout(); else setChoosingLog(true); }} /></View>
+      <View style={[s.row, { flexWrap: "wrap", gap: 10 }]}><Action label="Create workout plan" onPress={() => setPlanning(true)} /><Action label={resumeWorkout ? "↻  Resume workout" : "+  Log workout"} primary disabled={!foodJournalReady || !resumeWorkout && selected > today} onPress={() => { if (resumeWorkout) resumeActiveWorkout(); else chooseWorkout(); }} /></View>
     </View>
     <Pressable accessibilityRole="button" accessibilityLabel="Open workout analytics" onPress={() => setAnalyticsOpen(true)} style={({ pressed }) => [s.row, { paddingVertical: 18, paddingHorizontal: 20, borderRadius: 12, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface, opacity: pressed ? 0.7 : 1 }]}><View style={{ flex: 1, gap: 6 }}><T size={17} weight="semibold">Workout Analytics</T><T size={13} muted>See your progress. Find your next best.</T></View><T size={23} color={theme.colors.accent}>↗</T></Pressable>
     {analyticsOpen ? <WorkoutAnalytics key={accountUserId} templates={allTemplates} splits={splits} onClose={() => setAnalyticsOpen(false)} onLogWorkout={() => { setAnalyticsOpen(false); if (resumeWorkout) resumeActiveWorkout(); else { setSelected(today); setWeek(monday(today)); setInitialTemplate(undefined); setLogging(true); } }} /> : null}
@@ -180,7 +182,7 @@ export function TrainPrototype({ onCalendar, onEditLog, onGoal, onEditFoods, che
       <View style={[s.row, { justifyContent: "space-between" }]}><T size={16} weight="medium">{selected === today ? "Today" : dateOf(selected).toLocaleDateString("en-US", { weekday: "long" })}<T size={14} muted>{` · ${dateOf(selected).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`}</T></T><T size={12} muted>{dayLogs.length} workout{dayLogs.length === 1 ? "" : "s"}</T></View>
       {dayLogs.length ? dayLogs.map(log => <Pressable key={log.id} accessibilityRole="button" accessibilityLabel={`View ${log.title}`} onPress={() => setDetail(log)} style={[s.row, { gap: wide ? 18 : 12, minHeight: 64 }]}><View style={[s.badge, { backgroundColor: theme.isDark ? "#212b13" : "#EDF5D9" }]}><Icon source={icons.training} size={trainTokens.iconSize} tint={theme.colors.accent} /></View><View style={{ flex: 1, gap: 10 }}><T size={18} weight="semibold">{log.title}</T><T size={13} muted>{log.activity ? activitySummary(log.activity, log.durationMinutes) : `${log.exercises?.length ?? 0} exercises${log.durationMinutes !== undefined ? `  ·  ${log.durationMinutes} min` : ""}`}</T></View><View style={[s.status, { backgroundColor: theme.isDark ? "#212b13" : "#EDF5D9" }]}><T size={11} weight="semibold" color={theme.colors.accent}>Completed</T></View><T size={22}>↗</T></Pressable>) : <T size={14} muted>{foodJournalReady ? "No workouts logged for this day." : "Loading your activity…"}</T>}
       <View style={s.separator} /><View style={[s.row, { justifyContent: "space-between", flexWrap: "wrap" }]}><View style={s.row}><Icon source={icons.flame} size={20} tint="#ffa845" /><T size={16} muted>Calories eaten</T></View><View style={[s.row, { flexWrap: "wrap" }]}><T size={16} weight="semibold">{Math.round(calories).toLocaleString()}<T size={12} muted> kcal</T></T><Pressable accessibilityRole="button" accessibilityLabel="View foods and macros for selected day" disabled={!foodJournalReady} onPress={() => setFoodOverviewOpen(true)} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8, opacity: foodJournalReady ? 1 : 0.45 }}><T size={13} weight="medium" color={theme.colors.accent}>View foods ↗</T></Pressable></View></View>
-      {plannedTemplate ? <View style={[s.row, { flexWrap: "wrap" }]}><View style={{ flex: 1, gap: 8, minWidth: 130 }}><T size={12} muted>Planned in your split</T><T weight="semibold">{plannedTemplate.title}</T></View>{plannedCompleted ? <T size={13} color={theme.colors.accent}>Completed</T> : <Action label={selected < today ? "Log missed workout" : "Start planned workout"} disabled={selected > today || resumeWorkouts.some(workout => workout.date === selected)} onPress={() => startTemplate(plannedTemplate)} />}</View> : null}
+      {plannedTemplate ? <View style={[s.row, { flexWrap: "wrap" }]}><View style={{ flex: 1, gap: 8, minWidth: 130 }}><T size={12} muted>Planned in your split</T><T weight="semibold">{plannedTemplate.title}</T></View>{plannedCompleted ? <T size={13} color={theme.colors.accent}>Completed</T> : <Action label={selected < today ? "Log missed workout" : "Start planned workout"} disabled={!foodJournalReady || selected > today || resumeWorkouts.some(workout => workout.date === selected)} onPress={() => selected < today ? chooseWorkout(plannedTemplate) : startTemplate(plannedTemplate)} />}</View> : null}
     </View>
     {templates.length ? <WorkoutTemplates templates={templates} onUse={startTemplate} disabled={selected > today || resumeWorkouts.some(workout => workout.date === selected)} /> : null}
     <View style={{ height: wide ? 232 : 205, borderRadius: 12, overflow: "hidden", justifyContent: "center", backgroundColor: theme.isDark ? "#101214" : "#E8EDDF", borderWidth: 1, borderColor: palette.border }}>
@@ -229,10 +231,11 @@ export function TrainPrototype({ onCalendar, onEditLog, onGoal, onEditFoods, che
     <View style={[s.row, { justifyContent: "space-between", flexWrap: "wrap", paddingVertical: 16 }]}><T size={11} muted>YOUR ONLY COMPETITION IS YOU.</T><T size={11} muted>{`Your training data · ${dateOf(selected).toLocaleDateString("en-US", { month: "long", year: "numeric" })}`}</T></View>
     {logging ? <PrototypeWorkout key={`${accountUserId}:${selected}`} date={selected} templates={templates} initialTemplate={initialTemplate} onClose={() => { setLogging(false); setInitialTemplate(undefined); }} /> : null}
     {detail ? <WorkoutDetail log={detail} onClose={() => setDetail(null)} onEdit={() => { if (detail.activity) setActivityLog({ existing: detail }); else onEditLog(detail); setDetail(null); }} /> : null}
-    {choosingLog ? <Sheet title="Log workout" onClose={() => setChoosingLog(false)}>
+    {choosingLog ? <Sheet title="Log workout" onClose={() => { setChoosingLog(false); setInitialTemplate(undefined); }}>
       <T size={14} muted>What kind of workout?</T>
+      {selected < today ? <T size={13} muted>{dateOf(selected).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric" })}</T> : null}
       <LogChoice title="Log lift" detail="Exercises with sets, reps and weight." onPress={() => { setChoosingLog(false); setLogging(true); }} />
-      <LogChoice title="Log cardio" detail="Running, swimming, pilates, hiking or anything else that isn't a lift." onPress={() => { setChoosingLog(false); setActivityLog({}); }} />
+      <LogChoice title="Log cardio" detail="Running, swimming, pilates, hiking or anything else that isn't a lift." onPress={() => { setChoosingLog(false); setInitialTemplate(undefined); setActivityLog({}); }} />
     </Sheet> : null}
     {activityLog ? <ActivityLog key={activityLog.existing?.id ?? `new:${selected}`} date={selected} existing={activityLog.existing} onClose={() => setActivityLog(null)} /> : null}
     {planning ? <PrototypePlan templates={templates} splits={splits} onClose={() => setPlanning(false)} /> : null}
