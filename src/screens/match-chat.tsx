@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { icons } from "@/assets";
 import { WorkoutPlanCard } from "@/components/workout-plan";
+import { TrainerBookingSheet } from "@/components/trainer-booking";
+import { listMatchBookings, subscribeMatchBookings, type TrainerBooking } from "@/lib/trainer-bookings";
 import { AppText, Avatar, Icon, IconButton, PrimaryButton, Screen } from "@/components/ui";
 import { deleteMatchMessage, editMatchMessage, listConnections, listMessages, markChatRead, messageEditable, notifyChatAlerts, sendMatchMessage, toggleMessageHeart, unmatch, type MatchConnection, type MatchMessage } from "@/lib/matches";
 import { clearCanceledWorkoutMessages, listMatchWorkouts, workoutPlanId, type PlannedWorkout } from "@/lib/workouts";
@@ -40,6 +42,21 @@ export function MatchChat({ userId }: { userId: string }) {
   const keyboardLift = useRef(new Animated.Value(0)).current;
   const [person, setPerson] = useState<MatchConnection | null>(null);
   const [me, setMe] = useState("");
+  // Booking sheet for matches who have "I'm a personal trainer" on (demo, stored on this device).
+  const [bookingOpen, setBookingOpen] = useState(false);
+  const [bookings, setBookings] = useState<TrainerBooking[]>([]);
+  const matchId = person?.requestId;
+  // Trainer sessions for this match. Quietly empty if trainer-bookings.sql hasn't been run yet.
+  async function refreshBookings() {
+    if (!matchId) return;
+    try { setBookings(await listMatchBookings(matchId)); } catch { setBookings([]); }
+  }
+  useEffect(() => {
+    if (!matchId || !me) return;
+    void refreshBookings();
+    return subscribeMatchBookings(matchId, () => void refreshBookings());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchId, me]);
   const [messages, setMessages] = useState<MatchMessage[]>([]);
   const [plans, setPlans] = useState<PlannedWorkout[]>([]);
   const [plansLoaded, setPlansLoaded] = useState(false);
@@ -425,6 +442,23 @@ export function MatchChat({ userId }: { userId: string }) {
           <PrimaryButton height={40} fontSize={14} onPress={() => nav.push({ name: "schedule", partnerId: person.userId })}>
             Schedule workout
           </PrimaryButton>
+        ) : null}
+        {person?.profile?.isTrainer ? (
+          <PrimaryButton height={40} fontSize={14} disabled={!me} onPress={() => setBookingOpen(true)}>
+            {person.profile.trainer?.rate ? `Book a session · $${person.profile.trainer.rate}/hr` : "Book a training session"}
+          </PrimaryButton>
+        ) : bookings.some(item => item.trainerId === me && (item.status === "requested" || item.status === "confirmed")) ? (
+          <PrimaryButton height={40} fontSize={14} onPress={() => setBookingOpen(true)}>
+            {(() => {
+              const pending = bookings.filter(item => item.trainerId === me && item.status === "requested").length;
+              return pending ? `Training sessions · ${pending} pending` : "Training sessions";
+            })()}
+          </PrimaryButton>
+        ) : null}
+        {person && me ? (
+          <TrainerBookingSheet me={me} matchId={person.requestId} bookings={bookings} visible={bookingOpen}
+            onClose={() => setBookingOpen(false)} onChanged={() => void refreshBookings()}
+            other={{ userId: person.userId, name: person.name, photo: person.photo, gym: person.gym, profile: person.profile ?? null }} />
         ) : null}
       </View>
 

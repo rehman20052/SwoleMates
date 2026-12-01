@@ -16,13 +16,15 @@ import {
   ScrollBody,
   SecondaryButton,
   SectionLabel,
+  Toggle,
 } from "@/components/ui";
+import { TrainerSummary } from "@/components/trainer-booking";
 import { experienceLevels } from "@/data/partners";
 import { icons } from "@/assets";
 import { photoDisplayUri } from "@/lib/heic-media";
 import { pickProfileMedia } from "@/lib/pick-photo";
 import { moveProfileMedia } from "@/lib/profile-media-order";
-import { ageFromBirthDate, dayTimes, MIN_PROFILE_PROMPTS, photoCaptionGroups, PROMPT_ANSWER_LIMIT, profileActivities, profileGoals, profileMediaKind, profilePromptGroups, profilePromptOptions, weekDays, type ProfileGender, type ProfileMediaKind, type ProfilePromptAnswer, type UserProfile } from "@/lib/profile";
+import { ageFromBirthDate, dayTimes, MIN_PROFILE_PROMPTS, photoCaptionGroups, PROMPT_ANSWER_LIMIT, profileActivities, profileGoals, trainerSpecialties, normalizeTrainer, profileMediaKind, profilePromptGroups, profilePromptOptions, weekDays, type ProfileGender, type ProfileMediaKind, type ProfilePromptAnswer, type UserProfile } from "@/lib/profile";
 import { useNavigation } from "@/navigation";
 import { useAppTheme } from "@/theme";
 import { lookupUsZip } from "@/lib/zip-location";
@@ -617,6 +619,43 @@ export function ProfileScreen({ profile, saving, saveProgress, error, title = "E
               onToggle={(activity) => update({ activities: toggleChoice(profile.activities, activity, profileActivities) })}
             />
           </Field>
+          <Field label="Personal trainer">
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <AppText size={13} muted style={{ flex: 1 }}>
+                Turn this on if you train clients. Matches can book sessions with you from your chat.
+              </AppText>
+              <Toggle accessibilityLabel="I'm a personal trainer" value={profile.isTrainer === true} onChange={(isTrainer) => update({ isTrainer })} />
+            </View>
+          </Field>
+          {profile.isTrainer ? (
+            <>
+              <Field label="Rate per hour (optional)">
+                <Input
+                  value={profile.trainer?.rate ?? ""}
+                  onChangeText={(rate) => update({ trainer: { ...normalizeTrainer(profile.trainer), rate: rate.replace(/[^0-9]/g, "").slice(0, 4) } })}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 60"
+                  accessibilityLabel="Hourly rate in dollars"
+                />
+              </Field>
+              <Field label="What you coach">
+                <ChoiceChips
+                  options={trainerSpecialties}
+                  selected={profile.trainer?.specialties ?? []}
+                  onToggle={(specialty) => update({ trainer: { ...normalizeTrainer(profile.trainer), specialties: toggleChoice(profile.trainer?.specialties ?? [], specialty, trainerSpecialties) } })}
+                />
+              </Field>
+              <Field label="About your training (optional)">
+                <Input
+                  multiline
+                  value={profile.trainer?.bio ?? ""}
+                  onChangeText={(bio) => update({ trainer: { ...normalizeTrainer(profile.trainer), bio: bio.slice(0, 280) } })}
+                  placeholder="Certifications, experience, how you coach"
+                  maxLength={280}
+                />
+              </Field>
+            </>
+          ) : null}
         </Card>
 
         <Card>
@@ -1076,6 +1115,12 @@ export function ProfilePreview({
         {profile.photoCaptions?.[index + 1] ? <PhotoCaption text={profile.photoCaptions[index + 1]} /> : null}
       </ProfileMediaFrame>
     )),
+    ...(profile.isTrainer ? [
+      <Card key="trainer">
+        <SectionLabel>Training</SectionLabel>
+        <TrainerSummary profile={profile} />
+      </Card>,
+    ] : []),
     <Card key="activities">
       <SectionLabel>Activities</SectionLabel>
       {profile.activities.length > 0 ? (

@@ -11,6 +11,19 @@ export type ProfileGender = "" | "Male" | "Female" | "Other";
 
 export const profileGoals = ["Fat loss", "Endurance", "Strength training", "Gain mass"] as const;
 // Ways people like to work out together, beyond lifting.
+// Trainers can mark their profile so matches can book sessions with them (demo, kept with the profile).
+export const trainerSpecialties = ["Strength", "Weight loss", "Muscle gain", "Mobility", "Pilates", "Yoga", "Running", "Beginners"] as const;
+export type TrainerDetails = { rate: string; specialties: string[]; bio: string };
+
+export function normalizeTrainer(value: unknown): TrainerDetails {
+  const item = (value && typeof value === "object" ? value : {}) as Partial<TrainerDetails>;
+  return {
+    rate: typeof item.rate === "string" ? item.rate.replace(/[^0-9]/g, "").slice(0, 4) : "",
+    specialties: chosen(item.specialties, trainerSpecialties),
+    bio: typeof item.bio === "string" ? item.bio.slice(0, 280) : "",
+  };
+}
+
 export const profileActivities = ["Lifting", "Pilates", "Yoga", "Hiking", "Walking", "Running", "Cycling", "Climbing", "Swimming", "Sports"] as const;
 export const weekDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export const dayTimes = ["Morning", "Afternoon", "Evening"] as const;
@@ -111,6 +124,8 @@ export type UserProfile = {
   experienceLevel: string;
   selectedGoals: string[];
   activities: string[];
+  isTrainer?: boolean;
+  trainer?: TrainerDetails;
   availabilityDays: string[];
   availabilityTimes: string[];
   bench: string;
@@ -261,6 +276,8 @@ export function normalizeProfile(value: unknown): UserProfile | null {
     experienceLevel: typeof profile.experienceLevel === "string" ? profile.experienceLevel : "Intermediate",
     selectedGoals: goals,
     activities: chosen(profile.activities, profileActivities),
+    isTrainer: profile.isTrainer === true,
+    trainer: normalizeTrainer(profile.trainer),
     availabilityDays: chosen(profile.availabilityDays, weekDays),
     availabilityTimes: chosen(profile.availabilityTimes, dayTimes),
     bench: typeof profile.bench === "string" ? profile.bench : "N/A",
@@ -365,6 +382,8 @@ function accountProfile(profile: UserProfile, photoPaths: string[], location: { 
     experienceLevel: clip(profile.experienceLevel, 20),
     selectedGoals: chosen(profile.selectedGoals, profileGoals),
     activities: chosen(profile.activities, profileActivities),
+    isTrainer: profile.isTrainer === true,
+    trainer: normalizeTrainer(profile.trainer),
     availabilityDays: chosen(profile.availabilityDays, weekDays),
     availabilityTimes: chosen(profile.availabilityTimes, dayTimes),
     ...legacyLiftFields(profileLifts(profile)),
