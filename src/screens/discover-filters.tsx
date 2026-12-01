@@ -140,6 +140,17 @@ export function DiscoverFiltersScreen({ filters, profile, onChange, onClose }: D
         </Card>
 
         <Card>
+          <SectionLabel>Personal trainers</SectionLabel>
+          <Choice
+            label={filters.trainersOnly ? "Trainers only" : "Everyone"}
+            selected={filters.trainersOnly}
+            onPress={() => onChange({ ...filters, trainersOnly: !filters.trainersOnly })}
+          />
+          <AppText size={12} muted>
+            Only show people who offer personal training sessions. Once you match, you can book them from your chat.
+          </AppText>
+        </Card>
+        <Card>
           <SectionLabel>Availability</SectionLabel>
           <Choice
             label={filters.matchAvailability ? "Overlapping my schedule" : "Any schedule"}

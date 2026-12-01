@@ -1200,6 +1200,13 @@ export function ProfilePreview({
         )}
         <PhotoScrim />
         <View style={styles.heroDetails}>
+          {profile.isTrainer ? (
+            <View accessibilityLabel="Personal trainer" style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: theme.colors.primary, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+              <AppText size={11} weight="extrabold" color={theme.colors.primaryText}>
+                {profile.trainer?.rate ? `PERSONAL TRAINER · $${profile.trainer.rate}/HR` : "PERSONAL TRAINER"}
+              </AppText>
+            </View>
+          ) : null}
           <AppText size={28} weight="black" color="#FFFFFF">
             {headline}
           </AppText>

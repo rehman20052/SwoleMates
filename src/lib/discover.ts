@@ -14,6 +14,8 @@ export type DiscoverFilters = {
   // Show people who do at least one of these. Empty means any.
   activities: string[];
   matchAvailability: boolean;
+  // Only show people with the personal trainer toggle on.
+  trainersOnly: boolean;
 };
 
 export const defaultDiscoverFilters: DiscoverFilters = {
@@ -24,6 +26,7 @@ export const defaultDiscoverFilters: DiscoverFilters = {
   experience: [],
   activities: [],
   matchAvailability: false,
+  trainersOnly: false,
 };
 
 export type DiscoverCandidate = {
@@ -112,6 +115,8 @@ export function matchesDiscoverFilters(
 
   if (filters.activities.length > 0 && !filters.activities.some((activity) => candidate.profile.activities.includes(activity))) return false;
 
+  if (filters.trainersOnly && !candidate.profile.isTrainer) return false;
+
   if (filters.matchAvailability) {
     const sharesDay = mine.availabilityDays.some((day) => candidate.profile.availabilityDays.includes(day));
     const sharesTime = mine.availabilityTimes.some((time) => candidate.profile.availabilityTimes.includes(time));
@@ -168,6 +173,7 @@ type FilterRow = {
   experience_levels?: string[] | null;
   activities?: string[] | null;
   match_availability?: boolean | null;
+  trainers_only?: boolean | null;
 };
 const knownActivities = (values: string[] | null | undefined) =>
   (values ?? []).filter((activity) => (profileActivities as readonly string[]).includes(activity));
@@ -188,6 +194,7 @@ export function filtersFromRow(row: FilterRow | null): DiscoverFilters {
     experience,
     activities: knownActivities(row.activities),
     matchAvailability: Boolean(row.match_availability),
+    trainersOnly: Boolean(row.trainers_only),
   };
 }
 
@@ -202,6 +209,7 @@ function filterRow(userId: string, filters: DiscoverFilters) {
     experience_levels: filters.experience.filter((level) => (experienceLevels as readonly string[]).includes(level)),
     activities: knownActivities(filters.activities),
     match_availability: filters.matchAvailability,
+    trainers_only: filters.trainersOnly,
   };
 }
 
@@ -222,9 +230,9 @@ export async function saveDiscoverFilters(filters: DiscoverFilters) {
   if (!me) return;
   const row = filterRow(me, filters);
   const { error } = await supabase.from("discover_filter").upsert(row);
-  // Until discover_filter has an activities column, save everything else without it.
-  if (error && /activities/.test(error.message ?? "")) {
-    const { activities: _skip, ...rest } = row;
+  // Until trainer-discover.sql adds the newer columns, save everything else without them.
+  if (error && /activities|trainers_only/.test(error.message ?? "")) {
+    const { activities: _a, trainers_only: _t, ...rest } = row;
     await supabase.from("discover_filter").upsert(rest);
   }
 }
