@@ -43,39 +43,52 @@ function safetyError(error: { message?: string; code?: string } | null, fallback
 }
 
 let safetyGeneration = 0;
-let safetyFlight: { owner: string; result: Promise<Set<string>> } | null = null;
+export const SAFETY_CACHE_MS = 30000;
+const SAFETY_RETRY_MS = 10000;
+let safetyFlight: Promise<Set<string>> | null = null;
+let flightForced = false;
 let confirmed: { owner: string; at: number; ids: Set<string> } | null = null;
-export function resetSafetyCheck() { safetyGeneration++; safetyFlight = null; confirmed = null; setSafetyStatus({ phase: "idle" }); }
-export async function blockedUserIds(force = false) {
+let failed: { owner: string; at: number; error: ReturnType<typeof safetyCheckError> } | null = null;
+export function resetSafetyCheck() { safetyGeneration++; safetyFlight = null; flightForced = false; confirmed = null; failed = null; setSafetyStatus({ phase: "idle" }); }
+export function blockedUserIds(force = false): Promise<Set<string>> {
   const generation = safetyGeneration;
-  try {
-    const owner = await signedInUserId();
-    if (generation !== safetyGeneration) throw new Error("Your account changed. Retry the contact check.");
-    if (!force && confirmed?.owner === owner && Date.now() - confirmed.at < 3000) return new Set(confirmed.ids);
-    if (safetyFlight?.owner === owner) return safetyFlight.result;
-    setSafetyStatus({ phase: "checking" });
-    const result = (async () => {
-      try {
-        const { data, error } = await withDeadline(supabase.rpc("blocked_contact_ids"));
-        if (error) throw error;
-        if (generation !== safetyGeneration) throw new Error("Your account changed. Retry the contact check.");
-        if (data !== null && !Array.isArray(data)) throw new Error("Invalid contact-protection response.");
-        const ids = new Set<string>((data ?? []).map((row: { person: string }) => row.person));
-        confirmed = { owner, at: Date.now(), ids }; setSafetyStatus({ phase: "ready" });
-        return new Set(ids);
-      } catch (error) {
-        const failure = safetyCheckError(error);
-        if (generation === safetyGeneration) { confirmed = null; setSafetyStatus({ phase: "error", reason: failure.reason, code: failure.code, message: failure.message }); }
-        throw failure;
-      } finally { if (generation === safetyGeneration && safetyFlight?.owner === owner) safetyFlight = null; }
-    })();
-    safetyFlight = { owner, result };
-    return await result;
-  } catch (error) {
-    const failure = safetyCheckError(error);
-    if (generation === safetyGeneration) setSafetyStatus({ phase: "error", reason: failure.reason, code: failure.code, message: failure.message });
-    throw failure;
+  // Coalesce the auth lookup too: badge, feed and chat often mount together.
+  if (safetyFlight) {
+    if (force && !flightForced) return safetyFlight.catch(() => undefined).then(() => {
+      if (generation !== safetyGeneration) throw safetyCheckError(new Error("Your account changed. Retry the contact check."));
+      return blockedUserIds(true);
+    });
+    return safetyFlight.then(ids => new Set(ids));
   }
+  const result = (async () => {
+    let owner: string | undefined;
+    try {
+      owner = await signedInUserId();
+      if (generation !== safetyGeneration) throw new Error("Your account changed. Retry the contact check.");
+      if (!force && confirmed?.owner === owner && Date.now() - confirmed.at < SAFETY_CACHE_MS) return new Set(confirmed.ids);
+      if (!force && failed?.owner === owner && Date.now() - failed.at < SAFETY_RETRY_MS) throw failed.error;
+      setSafetyStatus({ phase: "checking" });
+      const { data, error } = await withDeadline(supabase.rpc("blocked_contact_ids"));
+      if (error) throw error;
+      if (generation !== safetyGeneration) throw new Error("Your account changed. Retry the contact check.");
+      if (!Array.isArray(data) || data.some(row => !row || typeof row.person !== "string" || !row.person)) throw new Error("Invalid contact-protection response.");
+      const ids = new Set<string>(data.map((row: { person: string }) => row.person));
+      confirmed = { owner, at: Date.now(), ids }; failed = null; setSafetyStatus({ phase: "ready" });
+      return new Set(ids);
+    } catch (error) {
+      const failure = safetyCheckError(error);
+      if (generation === safetyGeneration) {
+        confirmed = null;
+        // A cooldown hit must not extend itself forever.
+        if (owner && failed?.error !== failure) failed = { owner, at: Date.now(), error: failure };
+        setSafetyStatus({ phase: "error", reason: failure.reason, code: failure.code, message: failure.message });
+      }
+      throw failure;
+    } finally { if (generation === safetyGeneration) safetyFlight = null; }
+  })();
+  safetyFlight = result;
+  flightForced = force;
+  return result;
 }
 
 export async function listBlockedPeople(): Promise<BlockedPerson[]> {
@@ -96,11 +109,13 @@ export async function blockPerson(userId: string) {
   await signedInUserId();
   const { error } = await supabase.rpc("block_contact", { person: userId });
   if (error) throw new Error(error.message || "Could not block that person.");
+  resetSafetyCheck();
 }
 export async function unblockPerson(userId: string) {
   const me = await signedInUserId();
   const { error } = await supabase.from("block").delete().eq("user_id", me).eq("blocked_id", userId);
   if (error) throw safetyError(error, "Could not unblock that person.");
+  resetSafetyCheck();
 }
 
 export async function reportPerson(userId: string, reason: string, details: string) {

@@ -120,7 +120,7 @@ const assert = require('node:assert/strict');
         }
         return route.fulfill({ json: messageRows });
       }
-      if (url.includes('/rpc/account_read_delta')) return route.fulfill({ status: 404, json: { code: 'PGRST202', message: 'Use legacy reads in the test fixture' } });
+      if (url.includes('/rpc/workout_') || url.includes('/rpc/lift_') || url.includes('/rpc/account_read_delta')) return route.fulfill({ status: 404, json: { code: 'PGRST202', message: 'Use legacy reads in the test fixture' } });
       if (url.includes('/rest/v1/account_records')) {
         const namespace = new URL(url).searchParams.get('namespace')?.replace(/^eq\./, '');
         if (namespace === 'food' && foodReadGate) await foodReadGate;
@@ -164,8 +164,133 @@ const assert = require('node:assert/strict');
       }
       await blur(); await button(/^Add to meal/).click();
     };
+    if (process.env.SMOKE_FUEL_ACTIVITY) {
+      const { loadTs } = await import('./helpers/load-ts.mjs');
+      const { goalsFromProfile } = loadTs('src/lib/nutrition-plan-storage.ts');
+      const plan = cloud.get('nutrition_plan')[0].payload;
+      plan.profile.cardioSessions = 2; plan.profile.cardioLength = '20to30';
+      plan.goals = goalsFromProfile(plan.profile); plan.goalSource = 'estimated';
+    }
+    if (process.env.SMOKE_MISSED_WORKOUT) {
+      const record = (id, content) => ({ record_id: id, revision: 1, deleted: false, payload: { id, value: { updatedAt: 1, content: JSON.stringify(content) } } });
+      cloud.set('settings', [record('workout-plan:missed', { title: 'Missed day routine', notes: '', rows: Array.from({ length: 6 }, (_, i) => ({ id: `bench-${i}`, exercise: 'Bench press', customName: '', sets: '3', reps: '8', weight: '60', unit: 'lb' })) }),
+        record('workout-split:missed', { title: 'Fixture split', days: Array(7).fill('workout-plan:missed') })]);
+    }
+    if (process.env.SMOKE_SAFETY) safetyStalled = true;
     await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await homeFuel();
+    if (process.env.SMOKE_MISSED_WORKOUT) {
+      await button('Train').click(); await button('Previous week').click();
+      await button('Log missed workout').click();
+      await button('Log lift').waitFor(); await button('Log cardio').waitFor();
+      await button('Close log workout').click();
+      await button('Log missed workout').click(); await button('Log lift').click();
+      await field('Workout name').waitFor();
+      assert.equal(await field('Workout name').inputValue(), 'Missed day routine', 'missed lifting keeps the planned routine');
+      await button('Save workout').waitFor();
+      const scrollDown = () => button('Save workout').evaluate(button => {
+        for (let parent = button.parentElement; parent; parent = parent.parentElement) {
+          if (/auto|scroll/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) {
+            parent.scrollTop = parent.scrollHeight; return parent.scrollTop;
+          }
+        }
+        return 0;
+      });
+      const confirmationVisible = () => button('Discard workout').evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.height > 0;
+      });
+      assert.ok(await scrollDown() > 200, 'routine is scrolled well below its confirmation');
+      await button('Discard workout draft').click(); await wait(confirmationVisible);
+      assert.ok(await scrollDown() > 200);
+      await button('Discard workout draft').click(); await wait(confirmationVisible);
+      await button('Keep workout').click();
+      assert.equal(await field('Workout name').inputValue(), 'Missed day routine', 'cancel keeps the routine');
+      await button('Discard workout draft').click(); await button('Discard workout').click();
+      await button('Log missed workout').click(); await button('Log cardio').click();
+      await field('Minutes').fill('30'); await field('Calories burned').fill('200'); await blur();
+      await button('Save cardio').click();
+      await wait(() => cloud.get('workout_logs').some(row => row.payload.activity?.type === 'Running'));
+      const cardio = cloud.get('workout_logs').find(row => row.payload.activity?.type === 'Running').payload;
+      assert.equal(cardio.date, oldDate, 'cardio uses the selected past date');
+      assert.equal(cardio.durationMinutes, 30); assert.equal(cardio.activity.calories, 200);
+      assert.equal(cardio.sourceTemplateId, undefined, 'cardio never inherits the lifting template');
+      await button('Log missed workout').waitFor();
+      await button('Log workout').click(); await button('Log lift').click();
+      assert.equal(await field('Workout name').inputValue(), '', 'top log action starts without a stale routine');
+      await button('Close log workout').click();
+      await button('Next week').click(); await button('Next week').click();
+      assert.equal(await button('Start planned workout').isEnabled(), false, 'future sessions stay disabled');
+      await button('Previous week').click(); await button('Start planned workout').click();
+      assert.equal(await field('Workout name').inputValue(), 'Missed day routine', 'today still starts the planned lift directly');
+      assert.deepEqual(errors, [], 'no browser runtime errors');
+      console.log('Missed-workout browser checks passed: lift/cardio choice, preserved routine and past date, cardio save, no stale template, future guard, repeated discard scroll and cancellation, 390px.');
+      return;
+    }
+    if (process.env.SMOKE_SAFETY) {
+      const oldError = 'Checking blocked contacts timed out. Check your connection and retry.';
+      assert.equal(await page.getByText(oldError, { exact: true }).count(), 0);
+      assert.equal(await button('Retry safety check').count(), 0, 'private Fuel never shows a background social error');
+      await page.locator('#app-bottom-navigation div[aria-label="Social"]').tap();
+      await page.getByText('Social features are temporarily unavailable. Try again shortly.', { exact: true }).waitFor({ timeout: 16000 });
+      assert.equal(await page.getByText(oldError, { exact: true }).count(), 0);
+      safetyStalled = false; await button('Try again').click();
+      await button('Try again').waitFor({ state: 'hidden' });
+      safetyUnavailable = true;
+      await page.reload({ waitUntil: 'domcontentloaded' }); await homeFuel();
+      assert.equal(await button('Retry safety check').count(), 0);
+      await page.locator('#app-bottom-navigation div[aria-label="Chat"]').tap();
+      await button('Reconnect social features').waitFor();
+      assert.equal(await page.getByText(oldError, { exact: true }).count(), 0);
+      safetyUnavailable = false; await button('Reconnect social features').click();
+      await button('Chat with Smoke Partner').waitFor();
+      safetyUnavailable = true;
+      await page.reload({ waitUntil: 'domcontentloaded' }); await homeFuel();
+      await button('Settings').click();
+      await button('Retry safety check').waitFor();
+      safetyUnavailable = false; await button('Retry safety check').click();
+      await page.getByText('Blocked-contact checks are working.', { exact: true }).waitFor();
+      assert.deepEqual(errors, [], 'timeouts and recovery do not create unhandled errors');
+      console.log('Safety browser checks passed: no timeout banner in Fuel, local Social fallback, immediate retry, Settings recovery, 390px.');
+      return;
+    }
+    if (process.env.SMOKE_FUEL_ACTIVITY) {
+      const activity = page.getByTestId('fuel-activity-plan');
+      const { loadTs } = await import('./helpers/load-ts.mjs');
+      const { fuelActivityPlan } = loadTs('src/lib/fuel-activity.ts');
+      const plan = cloud.get('nutrition_plan')[0].payload;
+      await activity.getByText('0 kcal/day', { exact: true }).waitFor();
+      const cardio = { id: 'test-cardio', date: today, title: 'Fixture ride', verified: false, durationMinutes: 30,
+        activity: { type: 'Cycling', calories: 200, caloriesSource: 'manual' } };
+      const row = { record_id: cardio.id, revision: 1, deleted: false, payload: cardio };
+      cloud.get('workout_logs').push(row);
+      const check = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' }); await homeFuel();
+        const active = cloud.get('workout_logs').filter(row => !row.deleted).map(row => row.payload);
+        const expected = fuelActivityPlan(plan, active, today, today);
+        await activity.getByText(`${expected.dailyAdjustment > 0 ? '+' : ''}${expected.dailyAdjustment} kcal/day`, { exact: true }).waitFor();
+        await activity.getByText(`${expected.sessions} logged ${expected.sessions === 1 ? 'session' : 'sessions'} · ${expected.loggedCalories.toLocaleString()} kcal recorded`, { exact: true }).waitFor();
+      };
+      await check();
+      row.payload.activity.calories = 500; row.revision++; await check();
+      await activity.getByRole('button', { name: 'How activity adjusts Fuel' }).click();
+      await activity.getByText(/Logged sessions replace that allowance/).waitFor();
+      await tab('Plan').tap();
+      await button('Edit nutrition goals').tap();
+      assert.equal(await field('Custom daily calories').inputValue(), `${plan.goals.calorieGoal}`, 'editor keeps the baseline free of activity adjustments');
+      await button('Close nutrition goals').click();
+      await activity.waitFor();
+      await activity.getByRole('button', { name: 'How activity adjusts Fuel' }).tap();
+      assert.ok(await activity.evaluate(card => card.getBoundingClientRect().right <= 390 && card.scrollWidth <= card.clientWidth), 'activity explanation fits 390px');
+      await activity.screenshot({ path: 'artifacts/fuel-activity-mobile.png' });
+      row.deleted = true; row.revision++; await check();
+      plan.goalSource = 'manual'; cloud.get('nutrition_plan')[0].revision++;
+      await page.reload({ waitUntil: 'domcontentloaded' }); await homeFuel();
+      await activity.getByText('Fixed targets', { exact: true }).waitFor();
+      assert.deepEqual(errors, [], 'no browser runtime errors');
+      console.log('Fuel activity browser checks passed: Home → Fuel, 390px, add/edit/delete synced snapshots, Plan, manual targets, reopen.');
+      return;
+    }
     const snapshot = page.getByTestId('nutrition-snapshot');
     await button('Train').click();
     await snapshot.getByText('Based on 1 logged meal across 1 day', { exact: true }).waitFor();
@@ -447,7 +572,7 @@ const assert = require('node:assert/strict');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.locator('#app-bottom-navigation div[aria-label="Social"]').tap();
     const retryFeed = page.getByRole('button', { name: 'Try again', exact: true });
-    await page.getByText('Checking blocked contacts timed out. Check your connection and retry.', { exact: true }).waitFor({ timeout: 16000 });
+    await page.getByText('Social features are temporarily unavailable. Try again shortly.', { exact: true }).waitFor({ timeout: 16000 });
     const retryTimeout = page.waitForEvent('requestfailed', { predicate: request => request.url().includes('/rpc/blocked_contact_ids'), timeout: 16000 });
     await retryFeed.click();
     await retryTimeout;
@@ -462,7 +587,6 @@ const assert = require('node:assert/strict');
     const schedule = page.getByRole('button', { name: 'Schedule workout', exact: true });
     await schedule.waitFor();
     safetyUnavailable = true;
-    await page.waitForTimeout(3100); // Let the three-second successful safety check expire.
     await schedule.click();
     const retryMatch = page.getByRole('button', { name: 'Retry match check', exact: true });
     await retryMatch.waitFor();

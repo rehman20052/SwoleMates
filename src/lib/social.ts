@@ -310,7 +310,7 @@ export async function listFollows() {
 export async function followAccount(userId: string) {
   const me = await currentUserId();
   if (me === userId) throw new Error("You can't follow yourself.");
-  if ((await blockedUserIds()).has(userId)) throw new Error("Unblock this person before following them.");
+  if ((await blockedUserIds(true)).has(userId)) throw new Error("Unblock this person before following them.");
   const { data, error } = await supabase.from("follow").insert({ follower_id: me, following_id: userId }).select("created_at").single();
   if (error) {
     if (`${error.message ?? ""}`.includes("row-level security")) throw new Error("You can only follow a public account.");

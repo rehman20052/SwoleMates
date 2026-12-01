@@ -91,6 +91,31 @@ test('structured workout sets, reps and weights reopen on a second device and ke
 function device(server, userId = 'alice', namespace = 'recipes', local = storage()) {
   return { local, store: createAccountList({ userId, namespace, local, remote: server.remote(userId), identify: (item) => item.id, validate: valid }) };
 }
+test('cardio Fuel projection converges after two-device edits, offline retry, deletion and account isolation', async () => {
+  const { fuelActivityPlan } = loadTs('src/lib/fuel-activity.ts');
+  const { goalsFromProfile } = loadTs('src/lib/nutrition-plan-storage.ts');
+  const profile = { sex: 'Male', age: 28, weightLb: 180, heightIn: 70, goal: 'maintain', steps: '4to7', strengthDays: 3,
+    cardioSessions: 2, cardioLength: '20to30', bodyFat: null, targetWeightLb: null, targetWeeks: null,
+    weighIns: [], plannedWeeklyLb: 0, calorieAdjustment: 0, calibratedThrough: null };
+  const plan = { goals: goalsFromProfile(profile), profile, goalSource: 'estimated' };
+  const server = backend(), phone = device(server, 'alice', 'workout_logs'), web = device(server, 'alice', 'workout_logs');
+  const project = rows => copy(fuelActivityPlan(plan, rows, '2026-11-21', '2026-11-21'));
+  await phone.store.load([]); await web.store.load([]);
+  const cardio = { id: 'cardio', date: '2026-11-21', title: 'Ride', verified: false, durationMinutes: 30,
+    activity: { type: 'Cycling', calories: 200, caloriesSource: 'manual' } };
+  const added = project(await phone.store.change(rows => [...rows, cardio]));
+  assert.deepEqual(project(await web.store.refresh()), added);
+  server.state.failSave = true;
+  const offline = project(await web.store.change(rows => rows.map(row => ({ ...row, activity: { ...row.activity, calories: 500 } }))));
+  assert.equal(web.store.status().phase, 'pending');
+  server.state.failSave = false; await web.store.retry();
+  assert.deepEqual(project(await phone.store.refresh()), offline);
+  await phone.store.change(() => []);
+  assert.equal(project(await web.store.refresh()).dailyAdjustment, 0);
+  const bob = device(server, 'bob', 'workout_logs');
+  assert.equal(project(await bob.store.load([])).sessions, 0);
+  assert.deepEqual(plan.goals, goalsFromProfile(profile), 'adjusted targets were never persisted into the base plan');
+});
 function fuelDevice(server, namespace = 'food', local = storage()) {
   return createAccountList({ userId: 'alice', namespace, local, remote: server.remote('alice'),
     identify: item => item.id, validate: valid, localFirst: true, reconcileConflicts: true });

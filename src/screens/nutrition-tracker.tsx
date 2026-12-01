@@ -162,8 +162,9 @@ export function NutritionTrackerScreen({ embedded = false, header, date, onScrol
   const nav = useNavigation();
   const framed = Platform.OS === "web" && frame.width > 450;
   const phoneHeight = Math.min(874, frame.height - 32);
-  const { addFoodEntry, deleteFoodEntry, deleteSavedMeal, foodEntries, foodJournalReady, foodJournalError, logWeighIn, nutrition, nutritionProfile, nutritionGoalSource, nutritionPlanReady, nutritionPlanError, recipesReady, recipeStorageError, saveMeal, savedMeals, updateNutrition, updateNutritionProfile } = useAppData();
+  const { addFoodEntry, deleteFoodEntry, deleteSavedMeal, foodEntries, foodJournalReady, foodJournalError, logWeighIn, nutrition, fuelPlanForDate, nutritionProfile, nutritionGoalSource, nutritionPlanReady, nutritionPlanError, recipesReady, recipeStorageError, saveMeal, savedMeals, updateNutrition, updateNutritionProfile } = useAppData();
   const [savingPlan, setSavingPlan] = useState(false);
+  const [showActivityDetails, setShowActivityDetails] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [savingRecipe, setSavingRecipe] = useState(false);
   const addingSavedMeal = useRef(false);
@@ -248,7 +249,8 @@ export function NutritionTrackerScreen({ embedded = false, header, date, onScrol
   );
 
   if (!nutrition) return null;
-  const currentNutrition = { ...nutrition, ...sumFoodEntries(foodEntries, journalDate) };
+  const activityPlan = fuelPlanForDate(journalDate);
+  const currentNutrition = { ...nutrition, ...activityPlan.goals, ...sumFoodEntries(foodEntries, journalDate) };
   const canRepeatYesterday = foodJournalReady && yesterdayMealOptions.length > 0;
 
   function toggleMealCopy() {
@@ -339,10 +341,10 @@ export function NutritionTrackerScreen({ embedded = false, header, date, onScrol
     if (!nutritionPlanReady) return;
     setGoalError(null);
     setGoalValues({
-      calories: `${currentNutrition.calorieGoal}`,
-      protein: `${currentNutrition.proteinGoal}`,
-      carbs: `${currentNutrition.carbGoal}`,
-      fats: `${currentNutrition.fatGoal}`,
+      calories: `${activityPlan.baseGoals.calorieGoal}`,
+      protein: `${activityPlan.baseGoals.proteinGoal}`,
+      carbs: `${activityPlan.baseGoals.carbGoal}`,
+      fats: `${activityPlan.baseGoals.fatGoal}`,
     });
     setShowGoals(true);
   }
@@ -430,6 +432,27 @@ export function NutritionTrackerScreen({ embedded = false, header, date, onScrol
           incomplete={[...new Set(todayEntries.flatMap(entry => entry.incompleteNutrients ?? []))]}
           onEditGoals={openGoals}
         /> : null}
+        {journalTab !== "Recipes" && nutritionPlanReady ? (
+          <View testID="fuel-activity-plan"><Card style={{ gap: 10 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <AppText weight="bold">Activity & your Fuel plan</AppText>
+              <AppText weight="bold">{activityPlan.enabled ? `${activityPlan.dailyAdjustment > 0 ? "+" : ""}${activityPlan.dailyAdjustment} kcal/day` : "Fixed targets"}</AppText>
+            </View>
+            <AppText size={12} muted>Week of {new Date(`${activityPlan.week.start}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · Monday–Sunday</AppText>
+            <AppText size={14}>{activityPlan.sessions} logged {activityPlan.sessions === 1 ? "session" : "sessions"} · {activityPlan.loggedCalories.toLocaleString()} kcal recorded</AppText>
+            <Pressable accessibilityRole="button" accessibilityLabel="How activity adjusts Fuel" accessibilityState={{ expanded: showActivityDetails }} onPress={() => setShowActivityDetails(value => !value)} style={{ minHeight: 44, justifyContent: "center" }}>
+              <AppText size={13} primary>{showActivityDetails ? "Hide calculation" : "How activity adjusts your plan"}</AppText>
+            </Pressable>
+            {showActivityDetails ? <>{activityPlan.enabled ? <>
+              <AppText size={14} muted>{activityPlan.plannedCalories.toLocaleString()} kcal of cardio already included per week. Logged sessions replace that allowance one session at a time; {activityPlan.remainingPredicted.toLocaleString()} kcal of planned sessions remain.</AppText>
+              <AppText size={13} muted>The difference is spread over all 7 days, with calories and carbs updated together. Rest days don't reduce your plan. Edits and deletions recalculate this automatically.</AppText>
+            </> : <AppText size={14} muted>Logged activity is shown here, but your manual targets stay unchanged. Use the macro calculator to create an activity-adjusted plan.</AppText>}
+            {activityPlan.missingSessions > 0 ? <AppText size={13} muted>{activityPlan.missingSessions} {activityPlan.missingSessions === 1 ? "session needs" : "sessions need"} calories or duration before it can be included.</AppText> : null}
+            <AppText size={12} muted>Activity calories are approximate{activityPlan.estimatedSessions > 0 ? ` · ${activityPlan.estimatedSessions} app-estimated sessions` : ""}. This is a weekly planning estimate, not an exact measure of energy burned.</AppText>
+            </> : null}
+            <SaveFeedback area="workouts" hideSaved />
+          </Card></View>
+        ) : null}
         {journalTab === "Plan" ? <>
         <MacroPlanCard calories={currentNutrition.calorieGoal} protein={currentNutrition.proteinGoal} carbs={currentNutrition.carbGoal} fat={currentNutrition.fatGoal}
           manual={nutritionGoalSource === "manual"} progressLabel={isToday ? "Today's macros" : "Macros for this day"} onEdit={openGoals} consumed={{ calories: currentNutrition.calories, protein: currentNutrition.protein, carbs: currentNutrition.carbs, fats: currentNutrition.fats }} goal={nutritionProfile?.goal} hasPlan={Boolean(nutritionProfile)} disabled={!nutritionPlanReady || savingPlan} onPress={() => setShowCalculator(true)} />

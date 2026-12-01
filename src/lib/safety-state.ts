@@ -11,8 +11,8 @@ export function safetyCheckError(error: unknown): SafetyCheckError {
   if (["PGRST202", "42883", "42P01"].includes(code ?? "")) return new SafetyCheckError("setup", code, "Contact protection is not configured yet. Please try again later.");
   if (["42501", "403"].includes(code ?? "")) return new SafetyCheckError("permission", code, "Contact protection could not be verified for this account. Retry or sign in again.");
   if (["401", "PGRST301", "PGRST303"].includes(code ?? "") || /sign in|session missing|refresh token/i.test(value?.message ?? "")) return new SafetyCheckError("auth", code, "Sign in again to verify contact protection.");
-  if (code === "REQUEST_TIMEOUT" || /timeout|timed out|abort/i.test((value?.name ?? "") + " " + (value?.message ?? ""))) return new SafetyCheckError("timeout", code, "Checking blocked contacts timed out. Check your connection and retry.");
-  return new SafetyCheckError("connection", code, "Could not check blocked contacts. Check your connection and retry.");
+  if (code === "REQUEST_TIMEOUT" || /timeout|timed out|abort/i.test((value?.name ?? "") + " " + (value?.message ?? ""))) return new SafetyCheckError("timeout", code, "Social features are temporarily unavailable. Try again shortly.");
+  return new SafetyCheckError("connection", code, "Social features are temporarily unavailable. Try again shortly.");
 }
 let status: SafetyStatus = { phase: "idle" };
 const listeners = new Set<() => void>();

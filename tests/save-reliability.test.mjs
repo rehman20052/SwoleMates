@@ -102,12 +102,12 @@ test('safety failures preserve a diagnostic reason instead of pretending the blo
 });
 
 function safetyService(response) {
-  let owner = 'alice', calls = 0;
+  let owner = 'alice', calls = 0, time = Date.now();
   const exports = {};
   const source = ts.transpileModule(readFileSync('src/lib/safety.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const supabase = { auth: { getSession: async () => ({ data: { session: { user: { id: owner } } } }) }, rpc: async () => { calls++; return response(); } };
-  vm.runInNewContext(source, { exports, setTimeout, clearTimeout, require: name => name === '@/lib/supabase' ? { supabase } : name === './network-deadline' ? { withDeadline: operation => Promise.race([Promise.resolve(operation), new Promise((_, reject) => setTimeout(() => reject({ code: 'REQUEST_TIMEOUT' }), 20))]) } : name === './safety-state' ? safetyState : {} });
-  return { service: exports, calls: () => calls, changeOwner: next => { owner = next; exports.resetSafetyCheck(); } };
+  vm.runInNewContext(source, { exports, Date: class extends Date { static now() { return time; } }, setTimeout, clearTimeout, require: name => name === '@/lib/supabase' ? { supabase } : name === './network-deadline' ? { withDeadline: operation => Promise.race([Promise.resolve(operation), new Promise((_, reject) => setTimeout(() => reject({ code: 'REQUEST_TIMEOUT' }), 20))]) } : name === './safety-state' ? safetyState : {} });
+  return { service: exports, calls: () => calls, advance: ms => { time += ms; }, changeOwner: next => { owner = next; exports.resetSafetyCheck(); } };
 }
 test('concurrent safety checks share one request and account changes discard old confirmations', async () => {
   const { service, calls, changeOwner } = safetyService(async () => { await tick(); return { data: [{ person: 'blocked' }], error: null }; });
@@ -120,4 +120,54 @@ test('a stalled safety check reaches an actionable error instead of loading fore
   const { service } = safetyService(() => new Promise(() => {})); service.resetSafetyCheck();
   await assert.rejects(service.blockedUserIds(), error => error.reason === 'timeout');
   assert.equal(safetyState.getSafetyStatus().phase, 'error');
+});
+
+test('routine safety reads reuse a short confirmation, force refresh bypasses it, and callers cannot change the cache', async () => {
+  const { service, calls, advance } = safetyService(async () => ({ data: [{ person: 'blocked' }], error: null }));
+  const ids = await service.blockedUserIds(); ids.clear();
+  advance(4000);
+  assert.equal((await service.blockedUserIds()).has('blocked'), true); assert.equal(calls(), 1);
+  await service.blockedUserIds(true); assert.equal(calls(), 2);
+  advance(service.SAFETY_CACHE_MS + 1); await service.blockedUserIds(); assert.equal(calls(), 3);
+});
+
+test('failed checks cool down without blocking explicit retry or extending their own cooldown', async () => {
+  let down = true;
+  const { service, calls, advance } = safetyService(async () => down ? { error: { code: 'REQUEST_TIMEOUT' } } : { data: [], error: null });
+  await assert.rejects(service.blockedUserIds());
+  advance(5000); await assert.rejects(service.blockedUserIds()); assert.equal(calls(), 1);
+  advance(5001); await assert.rejects(service.blockedUserIds()); assert.equal(calls(), 2);
+  down = false; await service.blockedUserIds(true); assert.equal(calls(), 3);
+  assert.equal(safetyState.getSafetyStatus().phase, 'ready');
+});
+
+test('expired protection is never treated as an empty list after failure, and block changes invalidate cached reads', async () => {
+  let down = false;
+  const { service, advance, calls } = safetyService(async () => down ? { error: { code: 'REQUEST_TIMEOUT' } } : { data: [{ person: 'blocked' }], error: null });
+  await service.blockedUserIds(); advance(service.SAFETY_CACHE_MS + 1); down = true;
+  await assert.rejects(service.blockedUserIds(), error => error.reason === 'timeout');
+  down = false; await service.blockPerson('new-block');
+  await service.blockedUserIds(); assert.equal(calls(), 4);
+});
+
+test('malformed protection responses fail closed', async () => {
+  for (const data of [null, {}, [{ person: null }]]) {
+    const { service } = safetyService(async () => ({ data, error: null }));
+    await assert.rejects(service.blockedUserIds());
+  }
+});
+
+test('late responses and queued forced retries cannot carry protection across accounts', async () => {
+  let release, count = 0;
+  const { service, changeOwner, calls } = safetyService(() => ++count === 1
+    ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ data: [], error: null }));
+  const old = service.blockedUserIds();
+  const queued = service.blockedUserIds(true);
+  const oldCheck = assert.rejects(old), queuedCheck = assert.rejects(queued);
+  await tick(); changeOwner('bob');
+  await service.blockedUserIds();
+  release({ data: [{ person: 'alice-block' }], error: null });
+  await Promise.all([oldCheck, queuedCheck]);
+  assert.equal((await service.blockedUserIds()).size, 0);
+  assert.equal(calls(), 2); assert.equal(safetyState.getSafetyStatus().phase, 'ready');
 });
